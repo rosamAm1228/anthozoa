@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#05050a" />
+  <meta name="description" content="Anthozoa — 用手势唤醒一朵由 50,000 颗粒子构成的花。握拳含苞，张手绽放。" />
+  <title>ANTHOZOA — 指尖花开</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg viewBox='0 0 32 32' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='32' height='32' rx='8' fill='%23050509'/%3E%3Cpath d='M16 4c2.4 5.2 4.8 7.5 10 8.8-4.8 2.8-7 5.8-8 11.2-3.3-4.1-6.4-5.4-11.3-4.5 3.7-2.8 4.7-6 4.2-11.4 2.6 2.8 4.1 4.1 5.1-4.1Z' fill='none' stroke='%23ff9fbd' stroke-width='1.2'/%3E%3Ccircle cx='16' cy='16' r='1.4' fill='%238cefff'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/styles.css" />
+  <script>
+    // ES modules need an HTTP origin. Give file:// visitors a useful message
+    // instead of a blank garden.
+    if (window.location.protocol === 'file:') {
+      document.addEventListener('DOMContentLoaded', function () {
+        var warning = document.getElementById('protocolWarning');
+        var veil = document.getElementById('loadingVeil');
+        if (warning) warning.hidden = false;
+        if (veil) veil.style.display = 'none';
+      });
+    }
+  </script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/",
+        "@mediapipe/tasks-vision": "./vendor/mediapipe/vision_bundle.js"
+      }
+    }
+  </script>
+  <script type="module" src="./src/main.js"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <canvas class="webgl" id="scene" aria-hidden="true"></canvas>
+
+    <div class="fx fx-grain" aria-hidden="true"></div>
+    <div class="fx fx-vignette" aria-hidden="true"></div>
+    <div class="fx fx-frame" aria-hidden="true">
+      <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+    </div>
+
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <path d="M20 3C23 10 27 13 34 14C28 18 25 22 24 30C19 25 15 24 7 26C12 21 13 16 12 8C16 13 18 16 20 3Z" stroke="currentColor" stroke-width="1.1"/>
+          <circle cx="20" cy="20" r="2.1" fill="currentColor"/>
+          <path d="M20 20L28 9M20 20L30 27M20 20L11 29M20 20L9 12" stroke="currentColor" stroke-width=".55" opacity=".5"/>
+        </svg>
+        <div class="brand-type">
+          <span class="brand-name">ANTHOZOA</span>
+          <span class="brand-sub">KINETIC BOTANY / 001</span>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <span class="session-chip">LOCAL SESSION <b>01</b></span>
+        <div class="live-pill" id="livePill" data-state="standby" aria-live="polite">
+          <i class="live-dot"></i>
+          <span id="liveText">等待唤醒</span>
+        </div>
+        <button class="icon-button" id="fullscreenBtn" type="button" aria-label="进入全屏">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M7 3H3v4M13 3h4v4M7 17H3v-4M13 17h4v-4" stroke="currentColor" stroke-width="1.2"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <section class="hero" id="hero">
+        <p class="eyebrow"><span>01</span> A STUDY IN LIVING LIGHT</p>
+        <h1 class="title">
+          <span class="title-line">指尖</span>
+          <span class="title-line title-cn">花开</span>
+        </h1>
+        <p class="hero-copy">
+          握拳时，光是含苞的。<br />
+          摊开手掌，让整座花园在指缝间醒来。
+        </p>
+
+        <div class="gesture-key" aria-label="手势说明">
+          <div class="gesture">
+            <span class="gesture-icon">
+              <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                <path d="M11 14.5V9.2a2.2 2.2 0 1 1 4.4 0v4.1-5.6a2.2 2.2 0 1 1 4.4 0v5.8-4.1a2.2 2.2 0 1 1 4.4 0v9.8c0 4.9-3.6 8.1-8.4 8.1-3.1 0-5.2-1.5-6.8-4.3L6 19.1c-.8-1.4-.3-3.1 1.1-3.7 1.3-.6 2.7 0 3.5 1.3l.4.6" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <div><b>握拳</b><small>FIST · 收拢</small></div>
+          </div>
+          <span class="gesture-rule"></span>
+          <div class="gesture">
+            <span class="gesture-icon">
+              <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                <path d="M10.5 17.5V8.7a2.1 2.1 0 1 1 4.2 0v6.5-7.8a2.1 2.1 0 1 1 4.2 0v7.8-6.4a2.1 2.1 0 1 1 4.2 0v6.4-3.7a2.1 2.1 0 1 1 4.2 0v8.6c0 4.6-3.3 7.8-7.8 7.8-3.5 0-5.5-1.7-7.1-4.4L7 19.8c-.8-1.4-.2-3 1.2-3.6 1.3-.5 2.6.1 3.3 1.3l.3.6" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <div><b>张开</b><small>PALM · 绽放</small></div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="telemetry" id="telemetry" aria-label="花朵开合状态">
+        <div class="panel-head">
+          <span>FLOWER STATE</span>
+          <span class="panel-signal"><i></i><i></i><i></i></span>
+        </div>
+        <div class="readout">
+          <span class="readout-value" id="openNumber">08</span>
+          <span class="readout-unit">%</span>
+          <span class="readout-label">BLOOM<br />INDEX</span>
+        </div>
+        <div class="bloom-meter" aria-hidden="true">
+          <span class="bloom-fill" id="bloomFill"></span>
+          <span class="bloom-ticks"></span>
+        </div>
+        <div class="state-line">
+          <span class="state-name" id="stateName">含苞</span>
+          <span class="state-en" id="stateEn">DORMANT</span>
+        </div>
+        <div class="finger-grid" id="fingerGrid" aria-hidden="true">
+          <div class="finger" data-finger="0"><span class="finger-track"><i></i></span><small>TH</small></div>
+          <div class="finger" data-finger="1"><span class="finger-track"><i></i></span><small>IN</small></div>
+          <div class="finger" data-finger="2"><span class="finger-track"><i></i></span><small>MI</small></div>
+          <div class="finger" data-finger="3"><span class="finger-track"><i></i></span><small>RI</small></div>
+          <div class="finger" data-finger="4"><span class="finger-track"><i></i></span><small>PI</small></div>
+        </div>
+        <p class="panel-note" id="panelNote">举起一只手，<br />让镜头看见掌心。</p>
+      </aside>
+    </main>
+
+    <div class="preview" id="preview" data-visible="false" aria-hidden="true">
+      <div class="preview-frame">
+        <video id="video" autoplay playsinline muted></video>
+        <canvas id="handCanvas"></canvas>
+        <span class="preview-wash"></span>
+        <span class="preview-scanline"></span>
+        <div class="preview-empty" id="previewEmpty">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5" stroke="currentColor" stroke-width="1.1"/><circle cx="12" cy="12" r="2.4" stroke="currentColor" stroke-width="1.1"/></svg>
+          <span>CAMERA OFF</span>
+        </div>
+      </div>
+      <div class="preview-head"><span><i></i> HAND SCAN</span><span id="trackLabel">STANDBY</span></div>
+      <div class="preview-foot"><span>21 LANDMARKS / LOCAL</span><span id="fpsLabel">— FPS</span></div>
+    </div>
+
+    <section class="start-dock" id="startDock">
+      <div class="dock-mark" aria-hidden="true">
+        <svg viewBox="0 0 54 54" fill="none">
+          <circle cx="27" cy="27" r="24.5" stroke="currentColor" stroke-width=".7" opacity=".35"/>
+          <path d="M27 13c3.8 7.2 7.3 10.4 14 12.1-6.6 4-9.7 8.3-11 15.9-4.6-5.8-9.1-7.6-16.2-6.4 5.4-4.1 6.8-8.5 6.1-16.2 3.6 4 5.7 5.8 7.1-5.4Z" stroke="currentColor" stroke-width=".9"/>
+          <circle cx="27" cy="27" r="1.6" fill="currentColor"/>
+        </svg>
+      </div>
+      <div class="dock-copy">
+        <span class="dock-kicker">READY WHEN YOU ARE</span>
+        <strong>用掌心，改变一朵花的命运。</strong>
+        <small>摄像头画面仅在本机处理，不会上传。</small>
+      </div>
+      <div class="dock-actions">
+        <button class="btn btn-primary" id="startBtn" type="button">
+          <span class="btn-dot"></span>
+          <span id="startBtnLabel">开启手势</span>
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button class="btn btn-ghost" id="demoBtn" type="button">观看演示</button>
+      </div>
+      <p class="dock-error" id="dockError" role="alert"></p>
+    </section>
+
+    <div class="guide" id="guide" data-visible="false">
+      <span class="guide-pulse"></span>
+      <span id="guideText">将手掌置于镜头前，握拳收拢 · 张开绽放</span>
+    </div>
+
+    <footer class="footer">
+      <span>MOVE / HOLD / BLOOM</span>
+      <span class="footer-rule"></span>
+      <span>THREE.JS × MEDIAPIPE HANDS</span>
+      <span class="footer-spacer"></span>
+      <span id="clockLabel">LOCAL 00:00:00</span>
+    </footer>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <div class="loading-veil" id="loadingVeil" data-visible="true" aria-hidden="true">
+      <div class="loading-mark">
+        <svg viewBox="0 0 58 58" fill="none">
+          <circle cx="29" cy="29" r="26" stroke="currentColor" stroke-width=".7" opacity=".22"/>
+          <path d="M29 14c3.9 7.4 7.6 10.7 14.5 12.5-6.9 4.1-10 8.6-11.4 16.4-4.8-6-9.4-7.9-16.7-6.6 5.6-4.2 7-8.8 6.3-16.7 3.7 4.1 5.9 6 7.3-5.6Z" stroke="currentColor" stroke-width=".9"/>
+          <circle cx="29" cy="29" r="1.7" fill="currentColor"/>
+        </svg>
+      </div>
+      <span>GROWING THE GARDEN</span>
+    </div>
+
+    <div class="webgl-error" id="webglError" hidden>
+      <strong>这片花园需要 WebGL。</strong>
+      <p>请使用最新版 Chrome、Edge 或 Safari，并确认硬件加速已开启。</p>
+    </div>
+
+    <div class="protocol-warning" id="protocolWarning" hidden>
+      <span class="protocol-kicker">LOCAL SERVER REQUIRED</span>
+      <strong>请通过本地 HTTP 服务打开这片花园。</strong>
+      <p>在项目目录运行 <code>python serve.py</code>，然后访问 <code>http://127.0.0.1:5173</code>。</p>
+      <p class="protocol-note">浏览器不允许直接以 <code>file://</code> 加载 ES Module 与摄像头模型。</p>
+    </div>
+  </div>
+
+  <noscript>
+    <div class="noscript">请启用 JavaScript 以进入这座会呼吸的花园。</div>
+  </noscript>
+</body>
+</html>
