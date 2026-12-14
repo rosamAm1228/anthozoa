@@ -1067,6 +1067,172 @@ button {
   opacity: 1;
 }
 
+.dock-progress {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 0;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.dock-progress[data-visible="true"] {
+  opacity: 1;
+}
+
+.dock-progress-bar {
+  display: block;
+  width: 38%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--cyan), var(--pink), transparent);
+  animation: dockIndeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes dockIndeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(280%); }
+}
+
+/* ---------- prewarm (recognizer download) ---------- */
+
+.prewarm {
+  position: fixed;
+  right: var(--pad);
+  bottom: 66px;
+  z-index: 26;
+  width: 300px;
+  padding: 12px 14px 13px;
+  border: 1px solid var(--line-soft);
+  border-radius: 13px;
+  background:
+    linear-gradient(140deg, rgba(255, 255, 255, 0.04), transparent 50%),
+    rgba(7, 7, 13, 0.55);
+  backdrop-filter: blur(16px) saturate(125%);
+  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: opacity 0.7s var(--ease-soft), transform 0.8s var(--ease-out);
+}
+
+.app.is-ready:not(.is-started) .prewarm {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition-delay: 0.9s;
+}
+
+.prewarm[data-state="done"],
+.prewarm[data-state="running"] {
+  transition-delay: 0s;
+}
+
+.prewarm-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 11px;
+}
+
+.prewarm-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: var(--cyan);
+  border: 1px solid rgba(140, 239, 255, 0.2);
+  border-radius: 50%;
+}
+
+.prewarm-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.prewarm-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.prewarm-copy strong {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+
+.prewarm-copy small {
+  color: var(--muted);
+  font-size: 8.5px;
+  line-height: 1.55;
+  letter-spacing: 0.02em;
+}
+
+.prewarm-action {
+  height: 29px;
+  padding: 0 11px;
+  color: var(--paper-dim);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  transition: color 0.3s ease, border-color 0.3s ease, background 0.3s ease;
+}
+
+.prewarm-action:hover {
+  color: var(--paper);
+  border-color: rgba(241, 233, 228, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.prewarm-action:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.prewarm-bar {
+  height: 2px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.prewarm-bar span {
+  display: block;
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--violet), var(--pink) 55%, var(--cyan));
+  box-shadow: 0 0 10px rgba(255, 140, 175, 0.5);
+  transition: width 0.35s ease;
+}
+
+.prewarm[data-state="running"] .prewarm-bar span {
+  width: 42% !important;
+  animation: dockIndeterminate 1.3s ease-in-out infinite;
+}
+
+.prewarm[data-state="done"] .prewarm-icon {
+  color: var(--pink);
+  border-color: rgba(255, 140, 175, 0.3);
+}
+
+.prewarm[data-state="error"] .prewarm-copy strong {
+  color: #ffb4a8;
+}
+
+.prewarm[data-state="error"] .prewarm-icon {
+  color: #ff8d7e;
+  border-color: rgba(255, 140, 128, 0.3);
+}
+
 /* ---------- guide + footer ---------- */
 
 .guide {
@@ -1104,6 +1270,26 @@ button {
   background: var(--pink);
   box-shadow: 0 0 10px rgba(255, 140, 175, 0.8);
   animation: blink 1.5s ease-in-out infinite;
+}
+
+.guide[data-mode="loading"] {
+  color: var(--paper);
+  border-color: rgba(140, 239, 255, 0.22);
+  background: rgba(6, 10, 16, 0.62);
+}
+
+.guide[data-mode="loading"] .guide-pulse {
+  width: 9px;
+  height: 9px;
+  border: 1px solid rgba(140, 239, 255, 0.35);
+  border-top-color: var(--cyan);
+  background: transparent;
+  box-shadow: none;
+  animation: guideSpin 0.9s linear infinite;
+}
+
+@keyframes guideSpin {
+  to { transform: rotate(360deg); }
 }
 
 .footer {
@@ -1312,6 +1498,11 @@ button {
 
   .preview {
     width: 246px;
+  }
+
+  .prewarm {
+    width: 260px;
+    bottom: 58px;
   }
 
   .start-dock {
@@ -1536,6 +1727,12 @@ button {
     display: block;
   }
 
+  /* The phone start panel already owns the lower third; the dock button shows
+     download progress there instead of adding another floating card. */
+  .prewarm {
+    display: none;
+  }
+
   .guide {
     bottom: calc(28px + env(safe-area-inset-bottom, 0px));
     max-width: calc(100vw - 28px);
@@ -1659,6 +1856,10 @@ button {
   .preview {
     width: 228px;
     bottom: 50px;
+  }
+
+  .prewarm {
+    display: none;
   }
 
   .start-dock {

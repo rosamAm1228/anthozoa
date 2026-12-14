@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { Flower } from './flower.js';
-import { HandTracker } from './handTracking.js';
+import { initHandTracker, RECOGNIZER_ASSETS } from './handTracking.js';
 
 /* -------------------------------------------------------------------------- */
 /*  DOM                                                                       */
@@ -39,7 +39,15 @@ const dom = {
   guide: document.getElementById('guide'),
   guideText: document.getElementById('guideText'),
   toast: document.getElementById('toast'),
-  clockLabel: document.getElementById('clockLabel')
+  clockLabel: document.getElementById('clockLabel'),
+  prewarm: document.getElementById('prewarm'),
+  prewarmBtn: document.getElementById('prewarmBtn'),
+  prewarmTitle: document.getElementById('prewarmTitle'),
+  prewarmText: document.getElementById('prewarmText'),
+  prewarmBar: document.getElementById('prewarmBar'),
+  dockTitle: document.getElementById('dockTitle'),
+  dockSub: document.getElementById('dockSub'),
+  dockProgress: document.getElementById('dockProgress')
 };
 
 const fingerElements = Array.from(dom.fingerGrid.querySelectorAll('.finger'));
@@ -402,8 +410,9 @@ function showToast(message, duration = 3200) {
   }, duration);
 }
 
-function showGuide(message, duration = 6500) {
+function setGuide(message, duration = 6500, mode = 'hint') {
   dom.guideText.textContent = message;
+  dom.guide.dataset.mode = mode;
   dom.guide.dataset.visible = 'true';
   window.clearTimeout(guideTimer);
   if (duration > 0) {
@@ -413,8 +422,20 @@ function showGuide(message, duration = 6500) {
   }
 }
 
+function showGuide(message, duration = 6500) {
+  setGuide(message, duration, 'hint');
+}
+
 function hideGuide() {
+  window.clearTimeout(guideTimer);
   dom.guide.dataset.visible = 'false';
+}
+
+function setDockProgress(visible) {
+  const dockProgress = document.getElementById('dockProgress');
+  if (!dockProgress) return;
+  dockProgress.dataset.visible = visible ? 'true' : 'false';
+  dom.startDock.dataset.loading = visible ? 'true' : 'false';
 }
 
 function setLive(stateName, text) {
@@ -429,10 +450,156 @@ function setDockError(message = '') {
 
 function setBusy(busy, label = '') {
   dom.startBtn.disabled = busy;
-  dom.demoBtn.disabled = busy;
+  // "观看演示" stays available so a slow download never traps the visitor.
+  dom.demoBtn.disabled = false;
   dom.startBtn.dataset.busy = busy ? 'true' : 'false';
   if (busy) {
     dom.startBtnLabel.textContent = label || '正在唤醒…';
+  }
+  setDockProgress(busy);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Recogniser pre-download                                                   */
+/* -------------------------------------------------------------------------- */
+
+const PREWARM_CACHE = `anthozoa-recognizer@${RECOGNIZER_ASSETS.version}`;
+const PREWARM_URLS = [...RECOGNIZER_ASSETS.urls];
+const PREWARM_BYTES = RECOGNIZER_ASSETS.bytes;
+
+let engineCached = false;
+let prewarming = false;
+let prewarmAbort = null;
+
+function setPrewarmState(state, { title, text, action, percent, busy } = {}) {
+  if (!dom.prewarm) return;
+  dom.prewarm.dataset.state = state;
+  if (title) dom.prewarmTitle.textContent = title;
+  if (text) dom.prewarmText.textContent = text;
+  if (action) dom.prewarmBtn.textContent = action;
+  if (percent !== undefined && dom.prewarmBar) dom.prewarmBar.style.width = `${Math.round(percent * 100)}%`;
+  dom.prewarmBtn.disabled = Boolean(busy);
+}
+
+function setEngineCached() {
+  engineCached = true;
+  setPrewarmState('done', {
+    title: '识别引擎 · 已就绪',
+    text: '缓存已保存，开启手势时会立即载入。',
+    action: '已下载',
+    percent: 1
+  });
+}
+
+async function isEngineCached() {
+  if (engineCached) return true;
+  if (!('caches' in window)) return false;
+  try {
+    const cache = await caches.open(PREWARM_CACHE);
+    const results = await Promise.all(PREWARM_URLS.map((url) => cache.match(url)));
+    return results.every(Boolean);
+  } catch (error) {
+    return false;
+  }
+}
+
+async function restorePrewarmState() {
+  if (await isEngineCached()) setEngineCached();
+}
+
+/**
+ * The recogniser runtime (~17 MB) is the slow part of the first camera start.
+ * Download it into a versioned Cache Storage bucket in the background — or on
+ * demand from the card — so a slow GitHub Pages link is paid only once.
+ */
+async function prewarmEngine({ silent = false } = {}) {
+  if (prewarming || engineCached) return;
+  prewarming = true;
+  const controller = new AbortController();
+  prewarmAbort = controller;
+  if (!silent) {
+    setPrewarmState('running', {
+      title: '识别引擎 · 下载中',
+      text: '约 17 MB，下载完成后会缓存到本机，下次开启速度更快。',
+      action: '取消',
+      percent: 0,
+      busy: false
+    });
+  }
+
+  try {
+    if (!('caches' in window)) throw new Error('Cache Storage unavailable');
+    const cache = await caches.open(PREWARM_CACHE);
+    const present = await Promise.all(PREWARM_URLS.map((url) => cache.match(url)));
+    const missing = PREWARM_URLS.filter((url, index) => !present[index]);
+    let doneBytes = (PREWARM_URLS.length - missing.length) * (PREWARM_BYTES / PREWARM_URLS.length);
+
+    await Promise.all(missing.map(async (url) => {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const reader = response.body?.getReader();
+      const chunks = [];
+      for (;;) {
+        const { done, value } = reader ? await reader.read() : { done: true };
+        if (done) break;
+        chunks.push(value);
+        doneBytes += value.byteLength / 1048576;
+        if (!silent) {
+          setPrewarmState('running', {
+            percent: Math.min(0.98, doneBytes / PREWARM_BYTES),
+            text: `已下载 ${doneBytes.toFixed(1)} / ${PREWARM_BYTES.toFixed(0)} MB，完成后会缓存到本机。`
+          });
+        }
+      }
+      const body = new Blob(chunks, { type: url.endsWith('.wasm') ? 'application/wasm' : 'text/javascript' });
+      await cache.put(url, new Response(body));
+    }));
+
+    setEngineCached();
+    console.info('[Anthozoa] recogniser cached for the next visit');
+  } catch (error) {
+    console.warn('[Anthozoa] pre-download failed', error);
+    if (error?.name === 'AbortError') {
+      setPrewarmState('idle', {
+        title: '识别引擎 · 未下载',
+        text: '已取消下载。开启手势时会自动选择最快的线路。',
+        action: '预先下载'
+      });
+      return null;
+    }
+    setPrewarmState('error', {
+      title: '预先下载失败',
+      text: '网络暂时不稳定。仍可直接点击「开启手势」，会自动切换备用线路。',
+      action: '重试'
+    });
+    return null;
+  } finally {
+    prewarming = false;
+    prewarmAbort = null;
+  }
+  return true;
+}
+
+/**
+ * Give the page a moment to render before starting the background download
+ * (about 17 MB); slow links should not delay the flower's first bloom.
+ */
+function scheduleBackgroundPrewarm() {
+  const begin = async () => {
+    if (await isEngineCached()) {
+      setEngineCached();
+      return;
+    }
+    if (navigator.connection?.saveData) return;
+    if ((performance.getEntriesByType('resource') || []).some((entry) => entry.name.includes('vision_wasm_internal'))) {
+      return;
+    }
+    prewarmEngine({ silent: true });
+  };
+  if ('requestIdleCallback' in window) {
+    window.requestIdleCallback(() => begin(), { timeout: 4000 });
+  } else {
+    window.setTimeout(begin, 2000);
   }
 }
 
@@ -465,7 +632,7 @@ function setPreviewSearching(searching) {
 /*  Hand tracking                                                             */
 /* -------------------------------------------------------------------------- */
 
-const tracker = new HandTracker({
+const tracker = initHandTracker({
   video: dom.video,
   canvas: dom.handCanvas,
   onStatus: handleTrackerStatus,
@@ -501,8 +668,15 @@ function handleTrackerStatus(status) {
       break;
 
     case 'loading-model':
-      setBusy(true, '加载模型…');
-      dom.trackLabel.textContent = 'LOADING MODEL';
+      setBusy(true, '下载识别引擎…');
+      dom.trackLabel.textContent = 'DOWNLOADING';
+      setGuide('正在下载识别引擎（首次约 24 MB，之后会缓存，请稍候）…', 0, 'loading');
+      break;
+
+    case 'loading-progress':
+      dom.startBtnLabel.textContent = status.message;
+      dom.trackLabel.textContent = status.stage === 'model' ? 'MODEL' : 'ENGINE';
+      setGuide(status.message, 0, 'loading');
       break;
 
     case 'ready':
@@ -511,6 +685,7 @@ function handleTrackerStatus(status) {
       setPreviewSearching(true);
       setLive('live', '寻找手掌');
       dom.panelNote.innerHTML = '将手掌放进画面，<br />等待识别。';
+      hideGuide();
       break;
 
     case 'tracking':
@@ -549,12 +724,20 @@ function handleTrackerStatus(status) {
       setBusy(false);
       resetStartButton('重新开启');
       setDockError(status.message);
-      setLive('error', '镜头未连接');
-      showPreview(false);
-      setPreviewStream(false);
+      setLive('error', '未连接');
+      // Keep the camera preview when only the model download failed.
+      showPreview(Boolean(tracker.stream));
+      setPreviewStream(Boolean(tracker.stream));
       dom.trackLabel.textContent = 'OFFLINE';
-      dom.panelNote.innerHTML = '镜头没有连接。<br />你也可以观看自动演示。';
-      showToast(status.message, 5200);
+      dom.panelNote.innerHTML = '识别没有连接成功。<br />你可以重试，或观看自动演示。';
+      hideGuide();
+      showToast(status.message, 6500);
+      // A failed start must leave the dock (and the retry button) reachable.
+      state.started = false;
+      dom.app.classList.remove('is-started');
+      dom.startDock.dataset.leaving = 'false';
+      dom.startDock.style.display = '';
+      dom.startDock.removeAttribute('aria-hidden');
       break;
 
     default:
@@ -563,17 +746,34 @@ function handleTrackerStatus(status) {
 }
 
 async function startCameraExperience() {
-  if (state.started || dom.startBtn.dataset.busy === 'true') return;
+  if (dom.startBtn.dataset.busy === 'true') return;
+  if (tracker.running) return;
 
   setBusy(true, '请求镜头…');
   setDockError('');
   setLive('standby', '唤醒镜头');
 
+  // An explicit start takes priority over the background download; aborting it
+  // also frees bandwidth so the camera experience begins sooner.
+  if (prewarming) {
+    prewarmAbort?.abort();
+    prewarming = false;
+    prewarmAbort = null;
+  }
+
   const started = await tracker.start();
   setBusy(false);
+  setDockProgress(false);
   dom.startBtnLabel.textContent = '开启手势';
 
   if (!started) {
+    // Let the visitor retry after a denied camera or a slow download. The dock
+    // stays visible so the retry button is one click away.
+    state.started = false;
+    dom.app.classList.remove('is-started');
+    dom.startDock.dataset.leaving = 'false';
+    dom.startDock.style.display = '';
+    dom.startDock.removeAttribute('aria-hidden');
     resetStartButton('重新开启');
     return;
   }
@@ -598,12 +798,27 @@ function resetStartButton(label) {
   dom.startBtnLabel.textContent = label;
 }
 
+/**
+ * Switching to demo mode while the model is still downloading would leave a
+ * loading indicator behind forever, so tell the tracker to stand down.
+ */
+function cancelTrackingLoad() {
+  if (!tracker.running && tracker.loading) {
+    tracker.cancelPending = true;
+    tracker.stop();
+  }
+}
+
 function startDemo({ silent = false } = {}) {
   if (state.demo) return;
   state.demo = true;
   state.manual = false;
+  cancelTrackingLoad();
+  state.cameraActive = false;
+  state.modelReady = false;
   markStarted();
   hideStartDock();
+  hideGuide();
   showPreview(false);
   setLive('demo', '自动演示');
   dom.trackLabel.textContent = 'DEMO MODE';
@@ -630,6 +845,22 @@ function enterStaticPreview(value) {
 
 dom.startBtn.addEventListener('click', startCameraExperience);
 dom.demoBtn.addEventListener('click', () => startDemo());
+dom.prewarmBtn?.addEventListener('click', () => {
+  if (prewarming) {
+    prewarmAbort?.abort();
+    prewarming = false;
+    setPrewarmState('idle', {
+      title: '识别引擎 · 未下载',
+      text: '已取消下载。随时可以重试，或直接开启手势。',
+      action: '预先下载'
+    });
+    return;
+  }
+  prewarmEngine();
+});
+window.addEventListener('online', () => {
+  if (dom.prewarm?.dataset.state === 'error') setPrewarmState('idle', { action: '预先下载' });
+});
 
 dom.fullscreenBtn.addEventListener('click', async () => {
   try {
@@ -959,6 +1190,12 @@ function boot() {
     dom.loadingVeil.dataset.visible = 'false';
     dom.app.classList.add('is-ready');
   }, reducedMotion ? 150 : 750);
+
+  if (params.has('bloom') || params.get('demo') === '1') return;
+
+  // Warm the recogniser after the first paint. The helper checks Cache Storage,
+  // respects Save-Data and never blocks the flower from blooming.
+  scheduleBackgroundPrewarm();
 
   requestAnimationFrame(loop);
 }

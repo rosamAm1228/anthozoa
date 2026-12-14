@@ -1,4 +1,20 @@
-import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+let mediaPipeModulePromise = null;
+
+/**
+ * The tracking runtime is ~150 KB of JavaScript and is only needed after the
+ * visitor grants camera access. Loading it on demand keeps the first paint fast.
+ */
+function loadMediaPipe() {
+  if (!mediaPipeModulePromise) {
+    // Keep the import specifier as a variable so bundlers don't hoist it.
+    const specifier = '@mediapipe/tasks-vision';
+    mediaPipeModulePromise = import(/* @vite-ignore */ specifier).catch((error) => {
+      mediaPipeModulePromise = null;
+      throw error;
+    });
+  }
+  return mediaPipeModulePromise;
+}
 
 const TAU = Math.PI * 2;
 
@@ -19,6 +35,73 @@ const FINGERS = [
   { name: 'pinky', chain: [17, 18, 19, 20], tip: 20, reach: [0.98, 1.45], straight: [0.7, 0.93], weight: 0.85 }
 ];
 
+/**
+ * Hand-landmark assets are hosted in several places. Overseas visitors get the
+ * best speed from GitHub Pages / jsDelivr; visitors in mainland China usually
+ * get the best speed from the npmmirror CDN. Every source is tried in order.
+ */
+const HAND_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+const TRACKING_ASSETS = [
+  {
+    label: '本地资源（GitHub Pages / localhost）',
+    wasm: '../vendor/mediapipe/wasm'
+  },
+  {
+    // npmmirror does not publish the hand model inside the npm package, so this
+    // source only replaces the 14 MB WASM runtime; the model is fetched above.
+    label: '国内镜像 CDN',
+    wasm: 'https://registry.npmmirror.com/@mediapipe/tasks-vision/1.2.0/files/wasm'
+  },
+  {
+    label: 'jsDelivr CDN',
+    wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.0/wasm'
+  },
+  {
+    label: 'unpkg CDN',
+    wasm: 'https://unpkg.com/@mediapipe/tasks-vision@1.2.0/wasm'
+  }
+];
+
+const MODEL_SOURCES = [
+  { label: '本地资源', url: '../vendor/mediapipe/models/hand_landmarker.task' },
+  { label: '官方模型仓库', url: HAND_MODEL_URL }
+];
+
+/**
+ * Files the recogniser needs at runtime. `main.js` downloads these in the
+ * background and stores them in Cache Storage, so this module can prefer the
+ * cached copies instead of waiting for a slow network when the camera starts.
+ */
+export const RECOGNIZER_ASSETS = {
+  version: 'tasks-vision-1.2.0',
+  urls: [
+    'https://registry.npmmirror.com/@mediapipe/tasks-vision/1.2.0/files/wasm/vision_wasm_internal.js',
+    'https://registry.npmmirror.com/@mediapipe/tasks-vision/1.2.0/files/wasm/vision_wasm_internal.wasm',
+    HAND_MODEL_URL
+  ],
+  bytes: (334128 + 14466654 + 7819105) / 1048576
+};
+
+const CACHE_NAME = `anthozoa-recognizer@${RECOGNIZER_ASSETS.version}`;
+
+async function fromCache(url) {
+  if (!('caches' in window)) return null;
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const response = await cache.match(url);
+    return response ? new Uint8Array(await response.arrayBuffer()) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+
+
+export function initHandTracker(options) {
+  return new HandTracker(options);
+}
+
 function clamp(value, min = 0, max = 1) {
   return Math.min(max, Math.max(min, value));
 }
@@ -36,7 +119,7 @@ function mapCameraError(error) {
   switch (error?.name) {
     case 'NotAllowedError':
     case 'SecurityError':
-      return '摄像头权限被拒绝。请在地址栏的权限设置中允许摄像头，然后重试。';
+      return '摄像头权限被拒绝。请在地址栏的网站权限中允许摄像头，然后点击「重新开启」。';
     case 'NotFoundError':
     case 'OverconstrainedError':
       return '没有找到可用的摄像头，请连接摄像头后重试。';
@@ -61,6 +144,7 @@ export class HandTracker {
     this.landmarker = null;
     this.running = false;
     this.loading = false;
+    this.assetSource = null;
 
     this.rawLandmarks = null;
     this.rawWorldLandmarks = null;
@@ -121,26 +205,53 @@ export class HandTracker {
     if (this.running) return true;
     if (this.loading) return false;
     this.loading = true;
+    this.cancelPending = false;
 
     try {
       this.emit('requesting-camera', { message: '正在请求摄像头权限…' });
       await this.startCamera();
+      if (this.cancelPending) throw new Error('Cancelled');
       this.emit('camera-ready', { message: '镜头已连接' });
 
+      // The model is small compared with the WASM runtime, so fetch it while the
+      // runtime downloads. If this fails, createLandmarker still tries the CDN.
+      const modelPromise = this.fetchModel((loaded) => {
+        this.emit('loading-progress', {
+          message: `手部识别模型加载中 · ${(loaded / 1048576).toFixed(1)} MB`,
+          stage: 'model',
+          megabytes: loaded / 1048576
+        });
+      }).catch((error) => {
+        // If the model download fails here, createLandmarker still tries the
+        // official model host before reporting an error.
+        console.warn('[HandTracker] model fetch failed, will retry later', error);
+        return this.fetchModel();
+      });
+
       this.emit('loading-model', { message: '正在加载手部识别模型…' });
-      try {
-        await this.loadModel();
-      } catch (modelError) {
-        modelError.userMessage = '手部识别模型加载失败。请确认项目通过本地 HTTP 服务打开，并检查 vendor/mediapipe 目录是否完整。';
-        throw modelError;
+      const landmarker = await this.createLandmarker(modelPromise);
+      const cancelled = this.cancelPending;
+      this.cancelPending = false;
+      if (cancelled) {
+        try {
+          landmarker.close();
+        } catch (error) {
+          console.warn('[HandTracker] unable to close cancelled landmarker', error);
+        }
+        return false;
       }
+      this.landmarker = landmarker;
       this.running = true;
       this.lastStatus = 'ready';
-      this.emit('ready', { message: '模型就绪' });
+      this.emit('ready', { message: '模型就绪', source: this.assetSource });
       return true;
     } catch (error) {
       console.error('[HandTracker]', error);
       this.stop();
+      if (this.cancelPending) {
+        this.cancelPending = false;
+        return false;
+      }
       const message = error?.userMessage || mapCameraError(error);
       this.emit('error', { message, error });
       return false;
@@ -152,7 +263,7 @@ export class HandTracker {
   async startCamera() {
     if (!navigator.mediaDevices?.getUserMedia) {
       const error = new Error('MediaDevices unavailable');
-      error.userMessage = '当前页面无法访问摄像头。请使用 localhost 或 HTTPS 打开页面。';
+      error.userMessage = '当前页面无法访问摄像头。请使用 HTTPS 地址（如 GitHub Pages）打开页面。';
       throw error;
     }
 
@@ -214,16 +325,67 @@ export class HandTracker {
     this.lastVideoTime = -1;
   }
 
-  async loadModel() {
-    const wasmPath = new URL('../vendor/mediapipe/wasm', import.meta.url).href;
-    const modelPath = new URL('../vendor/mediapipe/models/hand_landmarker.task', import.meta.url).href;
+  resolveUrl(path) {
+    if (/^https?:\/\//.test(path)) return path;
+    return new URL(path, import.meta.url).href;
+  }
 
-    const fileset = await FilesetResolver.forVisionTasks(wasmPath);
+  async fetchWithTimeout(url, timeoutMs, onProgress) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { signal: controller.signal, cache: 'force-cache' });
+      if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+      const total = Number(response.headers.get('content-length') || 0);
+      if (!response.body || !onProgress) {
+        const buffer = await response.arrayBuffer();
+        onProgress?.(buffer.byteLength, buffer.byteLength);
+        return new Uint8Array(buffer);
+      }
+      const reader = response.body.getReader();
+      const chunks = [];
+      let loaded = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.byteLength;
+        onProgress(loaded, total || loaded);
+      }
+      const merged = new Uint8Array(loaded);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return merged;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async fetchModel(onProgress) {
+    // The background pre-download usually has the official model cached already.
+    const warmed = await fromCache(HAND_MODEL_URL);
+    if (warmed) {
+      onProgress?.(warmed.byteLength, warmed.byteLength);
+      return warmed;
+    }
+    let lastError = null;
+    for (const source of MODEL_SOURCES) {
+      const url = this.resolveUrl(source.url);
+      try {
+        return await this.fetchWithTimeout(url, 45000, onProgress);
+      } catch (error) {
+        lastError = error;
+        console.warn('[HandTracker] model source failed', source.label, error);
+      }
+    }
+    throw lastError || new Error('model unavailable');
+  }
+
+  async createLandmarker(modelPromise) {
     const options = {
-      baseOptions: {
-        modelAssetPath: modelPath,
-        delegate: 'GPU'
-      },
       runningMode: 'VIDEO',
       numHands: 1,
       minHandDetectionConfidence: 0.55,
@@ -231,13 +393,47 @@ export class HandTracker {
       minTrackingConfidence: 0.55
     };
 
-    try {
-      this.landmarker = await HandLandmarker.createFromOptions(fileset, options);
-    } catch (gpuError) {
-      console.warn('[HandTracker] GPU delegate unavailable, falling back to CPU.', gpuError);
-      options.baseOptions.delegate = 'CPU';
-      this.landmarker = await HandLandmarker.createFromOptions(fileset, options);
+    this.emit('loading-progress', { message: '正在准备识别组件…', stage: 'module' });
+    const { FilesetResolver, HandLandmarker } = await loadMediaPipe();
+
+    const errors = [];
+    for (const source of TRACKING_ASSETS) {
+      const filesetUrl = this.resolveUrl(source.wasm);
+      try {
+        this.emit('loading-progress', { message: `正在准备识别引擎（约 14 MB）· ${source.label}`, stage: 'wasm' });
+        const fileset = await FilesetResolver.forVisionTasks(filesetUrl);
+        const modelBuffer = await modelPromise;
+        for (const delegate of ['GPU', 'CPU']) {
+          try {
+            const landmarker = await HandLandmarker.createFromOptions(fileset, {
+              ...options,
+              baseOptions: { modelAssetBuffer: modelBuffer, delegate }
+            });
+            this.assetSource = source.label;
+            return landmarker;
+          } catch (error) {
+            errors.push({ source: source.label, delegate, error });
+            console.warn('[HandTracker] createFromOptions failed', source.label, delegate, error);
+            if (delegate === 'GPU') {
+              this.emit('loading-progress', {
+                message: '显卡加速不可用，正在切换 CPU 模式…',
+                stage: 'fallback'
+              });
+            }
+          }
+        }
+      } catch (error) {
+        errors.push({ source: source.label, error });
+        console.warn('[HandTracker] asset source failed', source.label, error);
+      }
+      this.emit('loading-progress', { message: `${source.label} 不可用，正在切换备用线路…`, stage: 'fallback' });
     }
+
+    console.error('[HandTracker] every asset source failed', errors);
+    const error = new Error('Model assets unavailable');
+    error.userMessage =
+      '手部识别模型下载失败。请检查网络连接后点击「重新开启」；也可以先点「观看演示」查看花朵动画。';
+    throw error;
   }
 
   update(now) {
