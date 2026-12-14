@@ -155,8 +155,8 @@
       </div>
       <div class="dock-copy">
         <span class="dock-kicker">READY WHEN YOU ARE</span>
-        <strong>用掌心，改变一朵花的命运。</strong>
-        <small>摄像头画面仅在本机处理，不会上传。</small>
+        <strong id="dockTitle">用掌心，改变一朵花的命运。</strong>
+        <small id="dockSub">摄像头画面仅在本机处理，不会上传。</small>
       </div>
       <div class="dock-actions">
         <button class="btn btn-primary" id="startBtn" type="button">
@@ -166,10 +166,27 @@
         </button>
         <button class="btn btn-ghost" id="demoBtn" type="button">观看演示</button>
       </div>
+      <div class="dock-progress" id="dockProgress" data-visible="false" aria-hidden="true">
+        <span class="dock-progress-bar" id="dockProgressBar"></span>
+      </div>
       <p class="dock-error" id="dockError" role="alert"></p>
     </section>
 
-    <div class="guide" id="guide" data-visible="false">
+    <aside class="prewarm" id="prewarm" data-state="idle" aria-live="polite">
+      <div class="prewarm-row">
+        <span class="prewarm-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><circle cx="12" cy="12" r="3.2" stroke="currentColor" stroke-width="1.1"/></svg>
+        </span>
+        <div class="prewarm-copy">
+          <strong id="prewarmTitle">识别引擎 · 准备中</strong>
+          <small id="prewarmText">正在检查本机缓存，首次开启手势需下载约 17 MB。</small>
+        </div>
+        <button class="prewarm-action" id="prewarmBtn" type="button">预先下载</button>
+      </div>
+      <div class="prewarm-bar"><span id="prewarmBar"></span></div>
+    </aside>
+
+    <div class="guide" id="guide" data-visible="false" data-mode="hint">
       <span class="guide-pulse"></span>
       <span id="guideText">将手掌置于镜头前，握拳收拢 · 张开绽放</span>
     </div>
